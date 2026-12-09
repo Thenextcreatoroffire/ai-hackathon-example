@@ -20,6 +20,9 @@ import time
 import traceback
 from pathlib import Path
 
+# меньше фрагментации видеопамяти (иначе OOM на длинных батчах)
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
@@ -150,10 +153,22 @@ def main() -> None:
     model.config.use_cache = False
     model.to(dev)
 
+    import torch.nn.functional as F
+    base = model.get_base_model()
+    lean = hasattr(base, "model") and hasattr(base, "lm_head")
+    log("лосс только по токенам ответа:", "да" if lean else "нет (стандартный путь)")
+
     def loss_of(ids, lab, att):
+        """Лосс только по позициям ответа: logits на весь словарь (248k) для всего промпта не считаем —
+        это ~1 ГБ на батч и причина OOM на длинных примерах."""
         with torch.autocast("cuda", dtype=torch.float16):
-            out = model(input_ids=ids, attention_mask=att, labels=lab)
-        return out.loss.float()
+            if not lean:
+                return model(input_ids=ids, attention_mask=att, labels=lab).loss.float()
+            h = base.model(input_ids=ids, attention_mask=att, use_cache=False).last_hidden_state
+            tgt = lab[:, 1:]
+            keep = tgt != -100
+            logits = base.lm_head(h[:, :-1][keep])
+        return F.cross_entropy(logits.float(), tgt[keep])
 
     @torch.no_grad()
     def val_loss():
