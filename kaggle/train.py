@@ -134,10 +134,10 @@ def main() -> None:
     # ---------------------------------------------------------------- модель
     try:
         from transformers import AutoModelForCausalLM
-        model = AutoModelForCausalLM.from_pretrained(args.base_dir, dtype=torch.float32)
+        model = AutoModelForCausalLM.from_pretrained(args.base_dir, dtype=torch.float32, use_kernels=False)
     except (ValueError, KeyError):
         from transformers import AutoModelForImageTextToText
-        model = AutoModelForImageTextToText.from_pretrained(args.base_dir, dtype=torch.float32)
+        model = AutoModelForImageTextToText.from_pretrained(args.base_dir, dtype=torch.float32, use_kernels=False)
     log("модель:", type(model).__name__)
 
     from peft import LoraConfig, get_peft_model
