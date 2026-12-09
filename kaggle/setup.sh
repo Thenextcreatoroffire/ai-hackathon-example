@@ -5,13 +5,15 @@ set -euo pipefail
 LLAMA_TAG="${LLAMA_TAG:-b13075}"            # та же версия llama.cpp, что в базовом образе организатора
 LLAMA_SRC="${LLAMA_SRC:-/kaggle/tmp/llama-src}"
 LLAMA_BIN="${LLAMA_BIN:-/kaggle/tmp/llama-bin}"
-USE_FLA="${USE_FLA:-1}"
+USE_FLA="${USE_FLA:-0}"   # flash-linear-attention: backward не помещается в shared memory T4 (69 КБ > 64 КБ)
 
 echo "== python-пакеты"
 pip install -q -U "transformers>=5" peft accelerate safetensors sentencepiece protobuf huggingface_hub
 if [ "$USE_FLA" = "1" ]; then
-  # быстрые Triton-ядра для линейного внимания Qwen3.5 (без них transformers считает медленным эталонным кодом)
+  # быстрые Triton-ядра для линейного внимания Qwen3.5 (на T4 не работают, на P100/A100/H100 — да)
   pip install -q -U flash-linear-attention || echo "!! flash-linear-attention не встал — обучение будет медленнее"
+else
+  pip uninstall -y -q flash-linear-attention fla-core 2>/dev/null || true
 fi
 
 # пакет `kernels` заставляет transformers на каждом шаге скачивать ядра с Hugging Face Hub
