@@ -52,11 +52,16 @@ def main() -> None:
     ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
     ap.add_argument("--compare-limit", type=int, default=40)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--gguf", default="", help="готовый GGUF: только полный бенч (без конвертации)")
     args = ap.parse_args()
 
     quants = [q.strip() for q in args.quants.split(",") if q.strip()]
     quantize = find_bin(args.llama_bin, "llama-quantize")
     server = find_bin(args.llama_bin, "llama-server")
+
+    if args.gguf:
+        bench_only(args, server)
+        return
 
     f16 = "/kaggle/tmp/model-f16.gguf"
     sh(f"python {args.llama_src}/convert_hf_to_gguf.py {args.merged_dir} --outtype f16 --outfile {f16}")
@@ -125,6 +130,31 @@ def main() -> None:
     srv = start(f"{args.out}/model.gguf")
     log("полный бенч на check.csv:\n" + bench(None))
     srv.terminate()
+    shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT.md")
+    log(sh(f"sha256sum {args.out}/model.gguf; ls -lh {args.out}"))
+    log("ГОТОВО")
+
+
+def bench_only(args, server: str) -> None:
+    """Полный прогон check.csv для уже собранной модели (например, из Output прошлой версии)."""
+    import requests
+
+    shutil.copy(args.gguf, f"{args.out}/model.gguf")
+    env = dict(os.environ, TUTOR_BACKEND="llamacpp", FEWSHOT_K="0", LLAMA_URL="http://127.0.0.1:8081")
+    p = subprocess.Popen([server, "-m", f"{args.out}/model.gguf", "--host", "127.0.0.1", "--port", "8081",
+                          "-t", str(args.threads), "-c", "4096", "--log-disable"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(120):
+        try:
+            if requests.get("http://127.0.0.1:8081/health", timeout=1).ok:
+                break
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(1)
+    r = subprocess.run(f"cd {REPO} && python -m bench.run_bench --csv data/check.csv --examples 3",
+                       shell=True, text=True, capture_output=True, env=env)
+    log("полный бенч на check.csv:\n" + r.stdout[-3000:] + r.stderr[-1500:])
+    p.terminate()
     shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT.md")
     log(sh(f"sha256sum {args.out}/model.gguf; ls -lh {args.out}"))
     log("ГОТОВО")
