@@ -277,7 +277,8 @@ def finalize(ans: TutorAnswer, row: dict) -> TutorAnswer:
 class RuleBackend:
     """Без модели: общий шаблон. Нужен, чтобы проверить, что сервис и бенч работают."""
 
-    def generate(self, row: dict, fewshot: list[dict], temperature: float = 0.0) -> str:
+    def generate(self, row: dict, fewshot: list[dict], temperature: float = 0.0,
+                 timeout: float = 28.0) -> str:
         return json.dumps(fallback_answer(row).to_dict(), ensure_ascii=False)
 
 
@@ -301,7 +302,8 @@ class HFBackend:
         self.model = model.to(self.device).eval()
         self.max_new_tokens = int(os.getenv("MAX_NEW_TOKENS", "320"))
 
-    def generate(self, row: dict, fewshot: list[dict], temperature: float = 0.0) -> str:
+    def generate(self, row: dict, fewshot: list[dict], temperature: float = 0.0,
+                 timeout: float = 28.0) -> str:
         import torch
 
         prompt = self.tokenizer.apply_chat_template(
@@ -340,12 +342,13 @@ class LlamaCppBackend:
                                           "json_schema": {"name": "tutor", "schema": ANSWER_SCHEMA}}
         return payload
 
-    def generate(self, row: dict, fewshot: list[dict], temperature: float = 0.0) -> str:
-        resp = self.requests.post(self.url, timeout=28, json=self._payload(row, fewshot, temperature))
+    def generate(self, row: dict, fewshot: list[dict], temperature: float = 0.0,
+                 timeout: float = 28.0) -> str:
+        resp = self.requests.post(self.url, timeout=timeout, json=self._payload(row, fewshot, temperature))
         if resp.status_code == 400 and self.use_schema:
             # старый llama-server без json_schema — работаем без грамматики
             self.use_schema = False
-            resp = self.requests.post(self.url, timeout=28,
+            resp = self.requests.post(self.url, timeout=timeout,
                                       json=self._payload(row, fewshot, temperature))
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
@@ -366,6 +369,8 @@ def _default_fewshot_k() -> int:
 class Tutor:
     # повторная попытка, только если первая уложилась в это время (лимит ТЗ — 30 с на ответ)
     RETRY_BUDGET_S = float(os.getenv("RETRY_BUDGET_S", "9"))
+    # весь ответ, включая повтор, должен уложиться в лимит ТЗ (30 с) с запасом
+    TOTAL_BUDGET_S = float(os.getenv("TOTAL_BUDGET_S", "25"))
 
     def __init__(self, backend: str | None = None, fewshot_k: int | None = None):
         name = backend or os.getenv("TUTOR_BACKEND", "rule")
@@ -373,8 +378,8 @@ class Tutor:
         k = _default_fewshot_k() if fewshot_k is None else fewshot_k
         self.fewshot = load_fewshot(k=k)
 
-    def _try(self, row: dict, temperature: float) -> tuple[TutorAnswer | None, str]:
-        raw = self.backend.generate(row, self.fewshot, temperature=temperature)
+    def _try(self, row: dict, temperature: float, timeout: float) -> tuple[TutorAnswer | None, str]:
+        raw = self.backend.generate(row, self.fewshot, temperature=temperature, timeout=timeout)
         return parse_answer(raw) or salvage_answer(raw), raw
 
     def answer(self, row: dict) -> tuple[TutorAnswer | None, str]:
@@ -385,7 +390,8 @@ class Tutor:
         best = None
         for temperature in (0.0, 0.3):
             try:
-                parsed, raw = self._try(row, temperature)
+                left = self.TOTAL_BUDGET_S - (time.perf_counter() - start)
+                parsed, raw = self._try(row, temperature, timeout=max(2.0, left))
             except Exception as exc:  # noqa: BLE001 — сбой модели не должен ронять сервис
                 parsed, raw = None, f"ERROR: {exc}"
             raws.append(raw)
