@@ -1,0 +1,134 @@
+"""Сборка model.gguf из слитых весов, квантование и бенч на CPU (как в контейнере).
+
+Запуск (из ноутбука kaggle/tutor-finetune.ipynb):
+  python -u kaggle/build_gguf.py                  # q8_0 и q4_k_m, сравнение, выбор, полный бенч
+  python -u kaggle/build_gguf.py --final q8_0     # выбрать квант вручную
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def sh(cmd: str) -> str:
+    log("$", cmd)
+    r = subprocess.run(cmd, shell=True, text=True, capture_output=True)
+    if r.returncode:
+        print(r.stdout[-3000:], r.stderr[-3000:], flush=True)
+        r.check_returncode()
+    return r.stdout
+
+
+def find_bin(root: str, name: str) -> str:
+    path = sh(f"find {root} -type f -name {name} | head -n1").strip()
+    if not path:
+        raise FileNotFoundError(f"{name} не найден в {root} — запустите kaggle/setup.sh")
+    os.environ["LD_LIBRARY_PATH"] = os.path.dirname(path) + ":" + os.environ.get("LD_LIBRARY_PATH", "")
+    return path
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--merged-dir", default="/kaggle/tmp/merged-hf")
+    ap.add_argument("--base-dir", default="/kaggle/tmp/base-hf", help="для токенизатора")
+    ap.add_argument("--llama-src", default="/kaggle/tmp/llama-src")
+    ap.add_argument("--llama-bin", default="/kaggle/tmp/llama-bin")
+    ap.add_argument("--out", default="/kaggle/working")
+    ap.add_argument("--quants", default="q8_0,q4_k_m")
+    ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
+    ap.add_argument("--compare-limit", type=int, default=40)
+    ap.add_argument("--threads", type=int, default=4)
+    args = ap.parse_args()
+
+    quants = [q.strip() for q in args.quants.split(",") if q.strip()]
+    quantize = find_bin(args.llama_bin, "llama-quantize")
+    server = find_bin(args.llama_bin, "llama-server")
+
+    f16 = "/kaggle/tmp/model-f16.gguf"
+    sh(f"python {args.llama_src}/convert_hf_to_gguf.py {args.merged_dir} --outtype f16 --outfile {f16}")
+    for q in quants:
+        sh(f"{quantize} {f16} {args.out}/model-{q}.gguf {q.upper()}")
+    log(sh(f"ls -lh {args.out}/*.gguf"))
+
+    import requests
+    from transformers import AutoTokenizer
+    from app.tutor import LlamaCppBackend
+    import csv
+
+    tok = AutoTokenizer.from_pretrained(args.base_dir)
+    with (REPO / "data" / "check.csv").open(encoding="utf-8") as f:
+        check_rows = list(csv.DictReader(f))
+
+    env = dict(os.environ, TUTOR_BACKEND="llamacpp", FEWSHOT_K="0",
+               LLAMA_URL="http://127.0.0.1:8081", CUDA_VISIBLE_DEVICES="")
+    os.environ.update({k: env[k] for k in ("TUTOR_BACKEND", "FEWSHOT_K", "LLAMA_URL")})
+
+    def start(gguf: str) -> subprocess.Popen:
+        subprocess.run("pkill -f llama-server", shell=True)
+        p = subprocess.Popen([server, "-m", gguf, "--host", "127.0.0.1", "--port", "8081",
+                              "-t", str(args.threads), "-c", "4096", "--log-disable"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(120):
+            try:
+                if requests.get("http://127.0.0.1:8081/health", timeout=1).ok:
+                    return p
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(1)
+        raise RuntimeError("llama-server не поднялся")
+
+    def tokens_per_s(rows) -> float:
+        """Как у жюри: токены ответа / полное время ответа, медиана."""
+        b, vals = LlamaCppBackend(), []
+        for r in rows:
+            t = time.perf_counter()
+            raw = b.generate(r, [])
+            vals.append(len(tok(raw, add_special_tokens=False)["input_ids"]) / (time.perf_counter() - t))
+        return statistics.median(vals)
+
+    def bench(limit: int | None) -> str:
+        cmd = f"cd {REPO} && python -m bench.run_bench --csv data/check.csv --examples 2"
+        if limit:
+            cmd += f" --limit {limit}"
+        r = subprocess.run(cmd, shell=True, text=True, capture_output=True, env=env)
+        return r.stdout[-2500:] + r.stderr[-1000:]
+
+    speed = {}
+    for q in quants:
+        srv = start(f"{args.out}/model-{q}.gguf")
+        speed[q] = tokens_per_s(check_rows[:15])
+        log(f"===== {q}: {speed[q]:.1f} ток/с =====\n{bench(args.compare_limit)}")
+        shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT_{q}_limit{args.compare_limit}.md")
+        srv.terminate()
+    log("скорость:", speed)
+
+    final = args.final
+    if final == "auto":
+        final = "q4_k_m" if speed.get("q4_k_m", 0) > 1.3 * speed.get("q8_0", 1e9) else quants[0]
+    shutil.copy(f"{args.out}/model-{final}.gguf", f"{args.out}/model.gguf")
+    log("model.gguf =", final)
+
+    srv = start(f"{args.out}/model.gguf")
+    log("полный бенч на check.csv:\n" + bench(None))
+    srv.terminate()
+    shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT.md")
+    log(sh(f"sha256sum {args.out}/model.gguf; ls -lh {args.out}"))
+    log("ГОТОВО")
+
+
+if __name__ == "__main__":
+    main()
