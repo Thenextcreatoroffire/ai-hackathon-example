@@ -83,6 +83,11 @@ def main() -> None:
     if not (Path(args.base_dir) / "config.json").exists():
         log("скачиваю", args.model_id)
         snapshot_download(args.model_id, local_dir=args.base_dir)
+    try:  # на всякий случай: даже если пакет kernels есть, не ходим за ядрами в сеть
+        import kernels  # noqa: F401
+        log("!! установлен пакет kernels — выполните: pip uninstall -y kernels")
+    except ImportError:
+        pass
 
     # ---------------------------------------------------------------- данные
     tok = AutoTokenizer.from_pretrained(args.base_dir)

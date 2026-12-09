@@ -14,6 +14,10 @@ if [ "$USE_FLA" = "1" ]; then
   pip install -q -U flash-linear-attention || echo "!! flash-linear-attention не встал — обучение будет медленнее"
 fi
 
+# пакет `kernels` заставляет transformers на каждом шаге скачивать ядра с Hugging Face Hub
+# (бесконечное "Fetching 335 files", GPU простаивает) — убираем его
+pip uninstall -y -q kernels 2>/dev/null || true
+
 echo "== llama.cpp ${LLAMA_TAG}: исходники (конвертер) и CPU-сборка (quantize, server)"
 if [ ! -d "$LLAMA_SRC" ]; then
   git clone -q --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$LLAMA_SRC"
