@@ -7,8 +7,8 @@
 
 1. Тема — ближайшая задача по символьным 3-граммам условия (числа заменены на «#»). Ответ даётся,
    только если совпадение уверенное (порог сходства и отрыв от второй темы); иначе — модель.
-2. Тип ошибки — по разметке: ученик ответил верно (это считает код) или у темы единственный тип ошибки.
-   Если у темы несколько типов ошибок — решает модель.
+2. Тип ошибки — по разметке: ученик ответил верно (это считает код) или у темы единственный тип ошибки,
+   или его однозначно задаёт формулировка условия. Иначе — решает модель.
 3. Числа из условия, которые стоят в эталоне («алфавит из 50 символов», «n = 30, k = 2»), заменяются
    числами текущей задачи. Поле берётся, только если у всех эталонов этой темы и ошибки после такой
    замены получается один и тот же шаблон — то есть в нём нет величин, которые надо вычислять.
@@ -53,7 +53,8 @@ class Lookup:
         self.entries: list[Entry] = []
         seen = set()
         rows_by_key: dict[tuple, list[dict]] = defaultdict(list)
-        errors: dict[tuple, set] = defaultdict(set)
+        errors: dict[str, set] = defaultdict(set)
+        pattern_errors: dict[tuple, set] = defaultdict(set)
         for path in paths:
             if not path.exists():
                 continue
@@ -68,7 +69,9 @@ class Lookup:
                     rows_by_key[(r["topic"], r["language"], "" if ok else r["error_type"])].append(r)
                     if not ok:
                         errors[r["topic"]].add(r["error_type"])
+                        pattern_errors[(r["topic"], p)].add(r["error_type"])
         self.errors = errors
+        self.pattern_errors = pattern_errors
         # Для (тема, язык, ошибка) — шаблон каждого поля, если он один для всех эталонов. Иначе — для
         # (тема, язык, ошибка, условие без чисел): эталоны часто зависят от вещества или формулы в
         # условии («для C₂H₆», «H₂SO₄ даёт два H⁺»), а это видно в условии и без чисел.
@@ -161,6 +164,10 @@ class Lookup:
             err = ""
         else:
             errs = self.errors.get(topic, set())
+            if len(errs) != 1:
+                # У темы несколько типов ошибок («pH сильной кислоты»: H₂SO₄ или разбавление HCl), но в
+                # открытых данных их различает формулировка условия — берём тип, если он у неё один.
+                errs = self.pattern_errors.get((topic, pattern(row["task"])), set())
             if len(errs) != 1:
                 return None
             err = next(iter(errs))
