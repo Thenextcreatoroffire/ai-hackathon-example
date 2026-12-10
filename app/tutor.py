@@ -98,7 +98,9 @@ def user_message(row: dict) -> str:
 
 
 def split_hints(ref_hints: str) -> list[str]:
-    return [s.strip() for s in ref_hints.split("|") if s.strip()]
+    """Шаги в CSV разделены « | » с пробелами. Голая «|» — это модуль (|z|, |ΔH|), а не разделитель:
+    в 82 эталонах train.csv split("|") резал такой шаг на обрывки («ΔH», «=», «zⁿ»)."""
+    return [s.strip() for s in ref_hints.split(" | ") if s.strip()]
 
 
 def reference_json(row: dict) -> str:
@@ -232,6 +234,22 @@ GENERIC = {
 }
 
 
+_JUNK_TAIL = re.compile(r"[\s*{}\[\]\\\"`]+$")
+
+
+def strip_junk(text: str) -> str:
+    """Убирает мусор, который модель иногда дописывает в конец поля: «…?**} {»."""
+    if not text:
+        return text
+    tail = _JUNK_TAIL.search(text)
+    if tail and any(c in "*{}`\\\"" for c in tail.group(0)):
+        # не трогаем законные скобки вроде «[H⁺]» в середине — только хвост из мусорных символов
+        stripped = text[: tail.start()].rstrip()
+        if stripped.count("[") <= stripped.count("]"):
+            return stripped
+    return text
+
+
 def fallback_answer(row: dict) -> TutorAnswer:
     g = GENERIC["kk" if row.get("language") == "kk" else "ru"]
     ok = student_is_correct(row)
@@ -244,9 +262,10 @@ def finalize(ans: TutorAnswer, row: dict) -> TutorAnswer:
     g = GENERIC[lang]
     clean = lambda s: re.sub(r"\s+", " ", str(s)).strip()  # noqa: E731
 
-    diagnosis = clean(ans.diagnosis)
-    hints = [clean(h) for h in ans.hint_steps if clean(h)]
-    check = clean(ans.check_question)
+    diagnosis = strip_junk(clean(ans.diagnosis))
+    # обрывок без смысла («=», «ΔH», «zⁿ») — не шаг
+    hints = [h for h in (strip_junk(clean(h)) for h in ans.hint_steps) if len(h) >= 4]
+    check = strip_junk(clean(ans.check_question))
 
     if not student_is_correct(row):
         correct, task = row["correct_answer"], row["task"]

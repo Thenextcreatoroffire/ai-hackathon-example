@@ -11,7 +11,7 @@ from pathlib import Path
 from app.leak import leaks_answer
 from app.tutor import (
     Tutor, TutorAnswer, finalize, language_ok, mask_leak, parse_answer, reference_json,
-    salvage_answer, student_is_correct, user_message,
+    salvage_answer, split_hints, strip_junk, student_is_correct, user_message,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -87,8 +87,19 @@ class TestFormat(unittest.TestCase):
             self.assertTrue(language_ok(out, row["language"]))
 
     def test_finalize_caps_hints(self):
-        out = finalize(TutorAnswer("d", ["1", "2", "3", "4", "5", "6"], "q"), ROW_RU)
+        hints = [f"Шаг номер {i}" for i in range(1, 7)]
+        out = finalize(TutorAnswer("d", hints, "q"), ROW_RU)
         self.assertEqual(len(out.hint_steps), 4)
+
+    def test_hint_split_keeps_absolute_value(self):
+        self.assertEqual(split_hints("Модуль: |zⁿ| = |z|ⁿ | Умножь на |ΔH|"),
+                         ["Модуль: |zⁿ| = |z|ⁿ", "Умножь на |ΔH|"])
+
+    def test_fragments_and_junk_removed(self):
+        out = finalize(TutorAnswer("d", ["Первый шаг", "zⁿ", "=", "Второй шаг"], "Верно?**} {"), ROW_RU)
+        self.assertEqual(out.hint_steps, ["Первый шаг", "Второй шаг"])
+        self.assertEqual(out.check_question, "Верно?")
+        self.assertEqual(strip_junk("pH = −lg[H⁺]"), "pH = −lg[H⁺]")
 
 
 class TestLanguage(unittest.TestCase):

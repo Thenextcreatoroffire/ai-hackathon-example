@@ -48,9 +48,11 @@ def main() -> None:
     ap.add_argument("--llama-src", default="/kaggle/tmp/llama-src")
     ap.add_argument("--llama-bin", default="/kaggle/tmp/llama-bin")
     ap.add_argument("--out", default="/kaggle/working")
-    ap.add_argument("--quants", default="q8_0,q4_k_m")
+    ap.add_argument("--quants", default="q8_0,q6_k,q5_k_m,q4_k_m")
     ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
-    ap.add_argument("--compare-limit", type=int, default=40)
+    ap.add_argument("--compare-limit", type=int, default=20)
+    ap.add_argument("--agree-min", type=float, default=0.85,
+                    help="auto: самый быстрый квант, чьи ответы совпадают с q8_0 не реже этого")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--gguf", default="", help="готовый GGUF: только полный бенч (без конвертации)")
     args = ap.parse_args()
@@ -96,14 +98,15 @@ def main() -> None:
             time.sleep(1)
         raise RuntimeError("llama-server не поднялся")
 
-    def tokens_per_s(rows) -> float:
-        """Как у жюри: токены ответа / полное время ответа, медиана."""
-        b, vals = LlamaCppBackend(), []
+    def tokens_per_s(rows) -> tuple[float, list[str]]:
+        """Как у жюри: токены ответа / полное время ответа, медиана. Плюс сами ответы для сравнения."""
+        b, vals, outs = LlamaCppBackend(), [], []
         for r in rows:
             t = time.perf_counter()
             raw = b.generate(r, [])
             vals.append(len(tok(raw, add_special_tokens=False)["input_ids"]) / (time.perf_counter() - t))
-        return statistics.median(vals)
+            outs.append(raw)
+        return statistics.median(vals), outs
 
     def bench(limit: int | None) -> str:
         cmd = f"cd {REPO} && python -m bench.run_bench --csv data/check.csv --examples 2"
@@ -112,18 +115,30 @@ def main() -> None:
         r = subprocess.run(cmd, shell=True, text=True, capture_output=True, env=env)
         return r.stdout[-2500:] + r.stderr[-1000:]
 
-    speed = {}
+    # сжатие портит прежде всего казахские ответы: сравниваем каждый квант с q8_0 на одних и тех же записях,
+    # поровну языков и предметов
+    sample = sorted(check_rows, key=lambda r: (r["language"], r["subject"]))[::3][:30]
+    speed, outs, agree = {}, {}, {}
     for q in quants:
         srv = start(f"{args.out}/model-{q}.gguf")
-        speed[q] = tokens_per_s(check_rows[:15])
-        log(f"===== {q}: {speed[q]:.1f} ток/с =====\n{bench(args.compare_limit)}")
+        speed[q], outs[q] = tokens_per_s(sample)
+        ref = outs.get("q8_0")
+        agree[q] = sum(a == b for a, b in zip(outs[q], ref)) / len(ref) if ref else 1.0
+        log(f"===== {q}: {speed[q]:.1f} ток/с, совпадает с q8_0: {agree[q]:.0%} =====\n{bench(args.compare_limit)}")
         shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT_{q}_limit{args.compare_limit}.md")
         srv.terminate()
     log("скорость:", speed)
+    log("совпадение с q8_0:", agree)
+    for q in quants:
+        if q != "q8_0":
+            diff = [i for i, (a, b) in enumerate(zip(outs[q], outs.get("q8_0", []))) if a != b][:3]
+            for i in diff:
+                log(f"  {q} vs q8_0, [{sample[i]['language']}/{sample[i]['subject']}]\n    q8: {outs['q8_0'][i][:300]}\n    {q}: {outs[q][i][:300]}")
 
     final = args.final
     if final == "auto":
-        final = "q4_k_m" if speed.get("q4_k_m", 0) > 1.3 * speed.get("q8_0", 1e9) else quants[0]
+        ok = [q for q in quants if agree.get(q, 0) >= args.agree_min]
+        final = max(ok, key=lambda q: speed[q]) if ok else "q8_0"
     shutil.copy(f"{args.out}/model-{final}.gguf", f"{args.out}/model.gguf")
     log("model.gguf =", final)
 
