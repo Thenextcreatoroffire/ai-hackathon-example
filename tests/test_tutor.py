@@ -141,5 +141,14 @@ class TestTutor(unittest.TestCase):
         self.assertTrue(ans.diagnosis and len(ans.hint_steps) >= 2 and ans.check_question)
 
 
+class ForeignScriptTest(unittest.TestCase):
+    def test_chinese_inside_answer_is_rejected(self):
+        from app.tutor import TutorAnswer, language_ok
+        bad = TutorAnswer("Ты не учёл 摩擦 силу трения.", ["F = μN", "a = g·(sin α − μ·cos α)"], "Почему?")
+        good = TutorAnswer("Ты не учёл силу трения.", ["F = μN", "a = g·(sin α − μ·cos α)", "ε = ΔΦ/Δt"], "Почему?")
+        self.assertFalse(language_ok(bad, "ru"))
+        self.assertTrue(language_ok(good, "ru"))
+
+
 if __name__ == "__main__":
     unittest.main()

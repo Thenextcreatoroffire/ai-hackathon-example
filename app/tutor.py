@@ -167,9 +167,15 @@ def has_kazakh(text: str) -> bool:
     return any(ch in KAZAKH_LETTERS for ch in text.lower())
 
 
+# Иероглифы, арабское письмо и т. п.: Qwen иногда соскальзывает в них посреди ответа.
+# Формулы (греческие буквы, индексы, математические знаки) сюда не попадают.
+FOREIGN_SCRIPT_RE = re.compile(r"[\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0FFF\u1100-\u11FF"
+                               r"\u3040-\u30FF\u3100-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]")
+
+
 def language_ok(ans: TutorAnswer, lang: str) -> bool:
     text = ans.text()
-    if not text.strip():
+    if not text.strip() or FOREIGN_SCRIPT_RE.search(text):
         return False
     return has_kazakh(text) if lang == "kk" else not has_kazakh(text)
 
