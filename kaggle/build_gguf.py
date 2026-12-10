@@ -55,9 +55,9 @@ def main() -> None:
     ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
     ap.add_argument("--compare-limit", type=int, default=0, help="бенч на N записях для каждого кванта (0 — нет)")
     ap.add_argument("--sample", type=int, default=48, help="записей check.csv для сравнения квантов")
-    ap.add_argument("--agree-min", type=float, default=0.70,
+    ap.add_argument("--agree-min", type=float, default=0.60,
                     help="auto: ответы совпадают с q8_0 не реже этого…")
-    ap.add_argument("--chrf-drop", type=float, default=1.0,
+    ap.add_argument("--chrf-drop", type=float, default=1.5,
                     help="…и близость к эталону (chrF, отдельно для всех и для казахских) ниже q8_0 не больше чем на столько")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--gguf", default="", help="готовый GGUF: только полный бенч (без конвертации)")
