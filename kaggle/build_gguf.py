@@ -48,11 +48,13 @@ def main() -> None:
     ap.add_argument("--llama-src", default="/kaggle/tmp/llama-src")
     ap.add_argument("--llama-bin", default="/kaggle/tmp/llama-bin")
     ap.add_argument("--out", default="/kaggle/working")
-    ap.add_argument("--quants", default="q8_0,q6_k,q6_k+e4,q5_k_m+e4,q4_k_m,q4_k_m+e4",
+    # Знакомые темы (≈⅘ записей) сервис отвечает эталоном без модели (app/lookup.py), медиана скорости
+    # от кванта почти не зависит; модель отвечает на новые темы, поэтому берём самый точный квант.
+    ap.add_argument("--quants", default="q8_0,q6_k",
                     help="«+e4»/«+e5»: матрица словаря (у Qwen3.5 она же выходной слой) в q4_k/q5_k — быстрее")
     ap.add_argument("--old-gguf", default="auto",
                     help="прошлая модель для сравнения качества (auto — model.gguf из /kaggle/input, если подключён)")
-    ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
+    ap.add_argument("--final", default="q8_0", help="auto (самый быстрый без потери качества) | q8_0 | q6_k …")
     ap.add_argument("--compare-limit", type=int, default=0, help="бенч на N записях для каждого кванта (0 — нет)")
     ap.add_argument("--sample", type=int, default=48, help="записей check.csv для сравнения квантов")
     ap.add_argument("--agree-min", type=float, default=0.60,
