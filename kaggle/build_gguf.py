@@ -48,7 +48,10 @@ def main() -> None:
     ap.add_argument("--llama-src", default="/kaggle/tmp/llama-src")
     ap.add_argument("--llama-bin", default="/kaggle/tmp/llama-bin")
     ap.add_argument("--out", default="/kaggle/working")
-    ap.add_argument("--quants", default="q8_0,q6_k,q5_k_m,q4_k_m")
+    ap.add_argument("--quants", default="q8_0,q6_k,q6_k+e4,q5_k_m+e4,q4_k_m",
+                    help="«+e4»/«+e5»: матрица словаря (у Qwen3.5 она же выходной слой) в q4_k/q5_k — быстрее")
+    ap.add_argument("--old-gguf", default="auto",
+                    help="прошлая модель для сравнения качества (auto — model.gguf из /kaggle/input, если подключён)")
     ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
     ap.add_argument("--compare-limit", type=int, default=20)
     ap.add_argument("--agree-min", type=float, default=0.85,
@@ -68,7 +71,9 @@ def main() -> None:
     f16 = "/kaggle/tmp/model-f16.gguf"
     sh(f"python {args.llama_src}/convert_hf_to_gguf.py {args.merged_dir} --outtype f16 --outfile {f16}")
     for q in quants:
-        sh(f"{quantize} {f16} {args.out}/model-{q}.gguf {q.upper()}")
+        base, _, emb = q.partition("+e")
+        extra = f"--token-embedding-type q{emb}_k --output-tensor-type q{emb}_k " if emb else ""
+        sh(f"{quantize} {extra}{f16} {args.out}/model-{q}.gguf {base.upper()}")
     log(sh(f"ls -lh {args.out}/*.gguf"))
 
     import requests
@@ -144,10 +149,44 @@ def main() -> None:
 
     srv = start(f"{args.out}/model.gguf")
     log("полный бенч на check.csv:\n" + bench(None))
-    srv.terminate()
     shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT.md")
+    compare_quality(args, f"{args.out}/model.gguf", start, srv)
     log(sh(f"sha256sum {args.out}/model.gguf; ls -lh {args.out}"))
     log("ГОТОВО")
+
+
+def compare_quality(args, new_gguf: str, start, srv) -> None:
+    """chrF с эталонами на check.csv и на отложенных новых темах: новая модель против прошлой."""
+    import glob
+    import json
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # не путать с pip-пакетом kaggle
+    from quality import evaluate
+
+    old = args.old_gguf
+    if old == "auto":
+        found = sorted(glob.glob("/kaggle/input/**/model.gguf", recursive=True))
+        old = found[0] if found else ""
+    sets = [("check.csv", REPO / "data" / "check.csv"), ("новые темы", REPO / "data" / "synthetic_holdout.csv")]
+    table = {}
+    for name, gguf in (("новая", new_gguf), ("прошлая", old)):
+        if not gguf:
+            log("прошлая модель не подключена — сравниваю только новую")
+            continue
+        if name != "новая":
+            srv.terminate()
+            srv = start(gguf)
+        for set_name, path in sets:
+            summary, rows = evaluate(path)
+            table[(name, set_name)] = summary
+            log(f"качество [{name} | {set_name}]: {json.dumps(summary, ensure_ascii=False)}")
+            with open(f"{args.out}/quality_{'new' if name == 'новая' else 'old'}_{path.stem}.json", "w") as f:
+                json.dump({"summary": summary, "rows": rows}, f, ensure_ascii=False, indent=1)
+    srv.terminate()
+    log("СРАВНЕНИЕ (chrF с эталоном, выше — лучше; ru / kk):")
+    for (name, set_name), s in table.items():
+        log(f"  {name:8} {set_name:11} chrF {s['all']['chrf']:5}  (ru {s['ru']['chrf']}, kk {s['kk']['chrf']})  "
+            f"диагноз {s['all']['chrf_diag']:5}  JSON {s['all']['json']:.0%}  утечки {s['all']['leak']:.0%}  "
+            f"язык {s['all']['lang']:.0%}  {s['all']['sec']} с")
 
 
 def bench_only(args, server: str) -> None:

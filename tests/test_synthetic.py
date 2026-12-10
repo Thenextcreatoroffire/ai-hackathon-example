@@ -1,0 +1,43 @@
+"""Синтетические задачи: формат как у train.csv, эталоны не выдают ответ, язык верный."""
+import csv
+import unittest
+from pathlib import Path
+
+from app.leak import is_same_answer, leaks_answer
+from app.tutor import KAZAKH_LETTERS
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+
+
+def rows(name):
+    with (DATA / name).open(encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+class SyntheticTest(unittest.TestCase):
+    def test_same_columns_as_train(self):
+        self.assertEqual(list(rows("synthetic.csv")[0]), list(rows("train.csv")[0]))
+
+    def test_topics_are_new_and_holdout_is_separate(self):
+        train = {r["topic"] for r in rows("train.csv")}
+        syn = {r["topic"] for r in rows("synthetic.csv")}
+        hold = {r["topic"] for r in rows("synthetic_holdout.csv")}
+        self.assertFalse(syn & train)
+        self.assertFalse(hold & train)
+        self.assertFalse(syn & hold)
+
+    def test_references(self):
+        for r in rows("synthetic.csv") + rows("synthetic_holdout.csv"):
+            right = r["is_correct"] == "true"
+            self.assertEqual(right, is_same_answer(r["student_answer"], r["correct_answer"]), r["id"])
+            hints = r["ref_hints"].split(" | ")
+            self.assertTrue(2 <= len(hints) <= 4, r["id"])
+            text = " ".join([r["ref_diagnosis"], *hints, r["ref_check"]])
+            if not right:
+                self.assertFalse(leaks_answer(text, r["correct_answer"], r["task"]), r["id"])
+            has_kk = any(ch in KAZAKH_LETTERS for ch in (text + r["task"]).lower())
+            self.assertEqual(has_kk, r["language"] == "kk", r["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()

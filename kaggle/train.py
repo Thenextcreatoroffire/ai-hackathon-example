@@ -68,6 +68,8 @@ def main() -> None:
     ap.add_argument("--gen-n", type=int, default=6, help="записей check.csv для пробной генерации")
     ap.add_argument("--probe", type=int, default=0, help="только замер: N микрошагов и выход")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--extra", nargs="*", default=["data/synthetic.csv"],
+                    help="дополнительные CSV для обучения (синтетика по новым темам; --extra без значений — без них)")
     args = ap.parse_args()
 
     import torch
@@ -105,6 +107,11 @@ def main() -> None:
         return {"input_ids": ids, "labels": labels}
 
     train_rows = read_csv(REPO / "data" / "train.csv")
+    for extra in args.extra:
+        if extra and (REPO / extra).exists():
+            rows = read_csv(REPO / extra)
+            log(f"+ {len(rows)} записей из {extra}")
+            train_rows += rows
     check_rows = read_csv(REPO / "data" / "check.csv")
     train_rows = [r for r in train_rows if r["is_correct"] == "true" or not leaks_answer(
         f"{r['ref_diagnosis']} {r['ref_hints']} {r['ref_check']}", r["correct_answer"], r["task"])]
