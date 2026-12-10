@@ -894,6 +894,14 @@ topic(
 )
 
 
+# Короткая формулировка сложения дробей — как в примере из README организаторов («Вычислите 1/3 + 1/4»).
+# Тексты разбора те же, что у темы «сложение обыкновенных дробей».
+_fa = next(t for t in TOPICS if t["key"] == "frac_add")
+topic(**{**_fa, "key": "frac_add_short",
+         "task_ru": lambda p: f"Вычислите {p['a']}/{p['b']} + {p['c']}/{p['d']}.",
+         "task_kk": lambda p: f"{p['a']}/{p['b']} + {p['c']}/{p['d']} өрнегін есептеңіз."})
+
+
 def main() -> None:
     rng = random.Random(4242)
     rows: list[dict] = []
