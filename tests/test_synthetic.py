@@ -25,9 +25,11 @@ class SyntheticTest(unittest.TestCase):
         self.assertFalse(syn & train)
         self.assertFalse(hold & train)
         self.assertFalse(syn & hold)
+        extra = {r["topic"] for r in rows("synthetic_extra.csv")}
+        self.assertFalse(extra & (train | syn | hold))
 
     def test_references(self):
-        for r in rows("synthetic.csv") + rows("synthetic_holdout.csv"):
+        for r in rows("synthetic.csv") + rows("synthetic_holdout.csv") + rows("synthetic_extra.csv"):
             right = r["is_correct"] == "true"
             self.assertEqual(right, is_same_answer(r["student_answer"], r["correct_answer"]), r["id"])
             hints = r["ref_hints"].split(" | ")
@@ -67,6 +69,42 @@ class LookupTest(unittest.TestCase):
             self.assertIsNone(self.lk.answer(r, is_same_answer(r["student_answer"], r["correct_answer"])), r["id"])
 
 
+class ExtraTopicsTest(unittest.TestCase):
+    """Дополнительные темы: по половине записей поиск даёт эталон для другой половины, check не портится."""
+
+    def test_extra_half_out(self):
+        import csv as _csv
+        import random
+        import tempfile
+        from app.lookup import Lookup
+        ex = rows("synthetic_extra.csv")
+        self.assertGreaterEqual(len({r["topic"] for r in ex}), 20)
+        random.Random(1).shuffle(ex)
+        a, b = ex[: len(ex) // 2], ex[len(ex) // 2:]
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, newline="", encoding="utf-8") as f:
+            w = _csv.DictWriter(f, fieldnames=list(ex[0]))
+            w.writeheader()
+            w.writerows(a)
+        lk = Lookup([DATA / "train.csv", DATA / "synthetic.csv", Path(f.name)])
+        exact = 0
+        for r in b:
+            got = lk.answer(r, is_same_answer(r["student_answer"], r["correct_answer"]))
+            if got is not None:
+                self.assertEqual((got[0], " | ".join(got[1]), got[2]),
+                                 (r["ref_diagnosis"], r["ref_hints"], r["ref_check"]), r["id"])
+                exact += 1
+        self.assertGreaterEqual(exact, len(b) * 0.7)
+
+    def test_check_not_spoiled(self):
+        from app.tutor import LOOKUP_FILES
+        from app.lookup import Lookup
+        lk = Lookup([DATA / f for f in LOOKUP_FILES])
+        for r in rows("check.csv"):
+            got = lk.answer(r, is_same_answer(r["student_answer"], r["correct_answer"]))
+            if got is not None:
+                self.assertEqual(got[0], r["ref_diagnosis"], r["id"])
+
+
 class NewTopicTemplateTest(unittest.TestCase):
     """Совсем новая тема → общий совет по предмету на языке записи, без утечки; знакомая — эталон."""
 
@@ -74,7 +112,10 @@ class NewTopicTemplateTest(unittest.TestCase):
         import os
         os.environ.setdefault("TUTOR_BACKEND", "rule")
         from app.tutor import Tutor, language_ok
+        from app.lookup import Lookup
         t = Tutor(backend="rule", fewshot_k=0)
+        # отложенные темы сервис тоже знает — для проверки шаблона убираем их из поиска
+        t.lookup = Lookup([DATA / "train.csv", DATA / "synthetic.csv"])
         seen = set()
         for r in rows("synthetic_holdout.csv"):
             ans, src = t.answer(r)

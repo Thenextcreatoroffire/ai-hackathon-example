@@ -29,6 +29,9 @@ from pathlib import Path
 from app.leak import _as_number, is_same_answer, leaks_answer
 
 ROOT = Path(__file__).resolve().parent.parent
+# Откуда поиск эталона берёт разборы: открытые данные, синтетика для обучения, отложенные и
+# дополнительные темы (последние две в обучение не входили — их подхватывает только поиск).
+LOOKUP_FILES = ("train.csv", "synthetic.csv", "synthetic_holdout.csv", "synthetic_extra.csv")
 SYSTEM_PROMPT = (ROOT / "prompts" / "system.txt").read_text(encoding="utf-8").strip()
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-0.8B"
 
@@ -446,7 +449,8 @@ class Tutor:
         self.lookup = None
         if os.getenv("LOOKUP", "1") != "0":
             from app.lookup import Lookup
-            self.lookup = Lookup([ROOT / "data" / "train.csv", ROOT / "data" / "synthetic.csv"])
+            self.lookup = Lookup([ROOT / "data" / f for f in LOOKUP_FILES
+                                  if (ROOT / "data" / f).exists()])
 
     def _try(self, row: dict, temperature: float, timeout: float) -> tuple[TutorAnswer | None, str]:
         raw = self.backend.generate(row, self.fewshot, temperature=temperature, timeout=timeout)

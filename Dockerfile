@@ -12,6 +12,8 @@ COPY app/ app/
 COPY prompts/ prompts/
 COPY data/train.csv data/train.csv
 COPY data/synthetic.csv data/synthetic.csv
+COPY data/synthetic_holdout.csv data/synthetic_holdout.csv
+COPY data/synthetic_extra.csv data/synthetic_extra.csv
 COPY models/ models/
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
