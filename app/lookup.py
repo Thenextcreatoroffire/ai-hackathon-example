@@ -25,6 +25,7 @@ NUM_RE = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\d])")
 MIN_SCORE = 0.88   # сходство условия с ближайшей задачей темы (Дайс по 3-граммам): у check.csv ≥ 0,90, у новых тем ≤ 0,82
 MIN_LEAD = 0.10    # отрыв от лучшей задачи другой темы
 MIN_GROUP = 3      # эталонов с тем же условием (без чисел), чтобы строить шаблон по ним
+NEW_TOPIC_BELOW = 0.60  # ниже — тема совсем новая: отвечаем общим советом по предмету (app/tutor.py)
 
 
 def pattern(task: str) -> str:
@@ -134,6 +135,17 @@ class Lookup:
                 out.append(lit)
             out.append(tail)
         return "".join(out)
+
+    def best_score(self, row: dict) -> float:
+        """Насколько условие похоже на ближайшую задачу открытых данных (0…1), любая тема того же языка."""
+        tri = trigrams(pattern(row.get("task", "")))
+        best = 0.0
+        for e in self.entries:
+            if e.language == row.get("language"):
+                inter = len(tri & e.tri)
+                if inter:
+                    best = max(best, 2 * inter / (len(tri) + len(e.tri)))
+        return best
 
     def topic_of(self, row: dict) -> str | None:
         lang = row.get("language")

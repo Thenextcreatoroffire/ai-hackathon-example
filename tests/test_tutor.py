@@ -124,6 +124,7 @@ class TestTutor(unittest.TestCase):
     def make(self, replies):
         t = Tutor(backend="rule", fewshot_k=0)
         t.backend = FakeBackend(replies)
+        t.lookup = None  # здесь проверяем путь через модель (поиск эталона и шаблон — в test_synthetic)
         return t
 
     def test_retry_on_wrong_language(self):

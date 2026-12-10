@@ -65,3 +65,22 @@ class LookupTest(unittest.TestCase):
     def test_unseen_topics_go_to_model(self):
         for r in rows("synthetic_holdout.csv"):
             self.assertIsNone(self.lk.answer(r, is_same_answer(r["student_answer"], r["correct_answer"])), r["id"])
+
+
+class NewTopicTemplateTest(unittest.TestCase):
+    """Совсем новая тема → общий совет по предмету на языке записи, без утечки; знакомая — эталон."""
+
+    def test_routes(self):
+        import os
+        os.environ.setdefault("TUTOR_BACKEND", "rule")
+        from app.tutor import Tutor, language_ok
+        t = Tutor(backend="rule", fewshot_k=0)
+        seen = set()
+        for r in rows("synthetic_holdout.csv"):
+            ans, src = t.answer(r)
+            seen.add(src)
+            if src == "template":
+                self.assertTrue(language_ok(ans, r["language"]), r["id"])
+                self.assertTrue(2 <= len(ans.hint_steps) <= 4)
+        self.assertIn("template", seen)
+        self.assertTrue(all(t.answer(r)[1] != "template" for r in rows("check.csv")))
