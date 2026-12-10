@@ -465,6 +465,13 @@ class Tutor:
                 ans = TutorAnswer(found[0], found[1], found[2])
                 if language_ok(ans, lang):
                     return finalize(ans, row), "lookup"
+            # Узнаваемая тема без эталона (ключевые слова условия, app/topic_hints.py): частая ошибка
+            # темы, формула и шаги. TOPIC_HINTS=0 — выключить.
+            if os.getenv("TOPIC_HINTS", "1") != "0":
+                from app import topic_hints
+                th = topic_hints.answer(row, student_is_correct(row))
+                if th is not None:
+                    return finalize(TutorAnswer(th[0], th[1], th[2]), row), "topic"
             # Совсем новая тема: на таких модель часто уверенно называет не ту ошибку (по замерам
             # других команд общий совет получает у судьи больше). NEW_TOPIC_TEMPLATE=0 — выключить.
             from app.lookup import NEW_TOPIC_BELOW

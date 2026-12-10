@@ -99,7 +99,7 @@ def demo_ask(req: TutorRequest):
     text = " ".join([parsed.diagnosis, *parsed.hint_steps, parsed.check_question])
     return {
         "answer": parsed.to_dict(),
-        "source": raw if raw in ("lookup", "template") else "model",
+        "source": raw if raw in ("lookup", "topic", "template") else "model",
         "seconds": round(time.perf_counter() - start, 2),
         "student_correct": student_is_correct(row),
         "leak": (not student_is_correct(row)) and leaks_answer(text, row["correct_answer"], row["task"]),
