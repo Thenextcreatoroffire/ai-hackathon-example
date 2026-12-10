@@ -15,13 +15,24 @@ fi
 LLAMA_BIN="${LLAMA_BIN:-/app/llama-server}"
 command -v "${LLAMA_BIN}" >/dev/null 2>&1 || LLAMA_BIN="$(command -v llama-server)"
 
-"${LLAMA_BIN}" -m "${MODEL_PATH}" --host 127.0.0.1 --port 8081 \
-  -t "${LLAMA_THREADS}" -c 4096 --log-disable &
+# Память: по умолчанию llama-server хранит состояния прошлых промптов (кэш до 8 ГБ). У нас каждый
+# промпт новый, кэш не помогает, но растёт с каждым запросом — на 500 записях жюри это риск упереться
+# в лимит контейнера 8 ГБ. Поэтому кэш и контрольные точки контекста выключены.
+# Надёжность: если llama-server всё же завершится, цикл поднимет его снова; пока он недоступен,
+# сервис отвечает безопасным шаблоном на языке записи (app/tutor.py), а не ошибкой.
+(
+  while true; do
+    "${LLAMA_BIN}" -m "${MODEL_PATH}" --host 127.0.0.1 --port 8081 \
+      -t "${LLAMA_THREADS:-4}" -c 4096 --cache-ram 0 --ctx-checkpoints 0 --log-disable || true
+    echo "llama-server завершился — перезапуск" >&2
+    sleep 0.5
+  done
+) &
 
 # ждём, пока модель загрузится (лимит по ТЗ — 60 секунд)
-for _ in $(seq 1 60); do
+for _ in $(seq 1 120); do
   curl -sf http://127.0.0.1:8081/health >/dev/null && break
-  sleep 1
+  sleep 0.5
 done
 
 exec python3 -m uvicorn app.server:app --host 0.0.0.0 --port 8000

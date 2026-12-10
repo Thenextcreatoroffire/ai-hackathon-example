@@ -48,14 +48,17 @@ def main() -> None:
     ap.add_argument("--llama-src", default="/kaggle/tmp/llama-src")
     ap.add_argument("--llama-bin", default="/kaggle/tmp/llama-bin")
     ap.add_argument("--out", default="/kaggle/working")
-    ap.add_argument("--quants", default="q8_0,q6_k,q6_k+e4,q5_k_m+e4,q4_k_m",
+    ap.add_argument("--quants", default="q8_0,q6_k,q6_k+e4,q5_k_m+e4,q4_k_m,q4_k_m+e4",
                     help="«+e4»/«+e5»: матрица словаря (у Qwen3.5 она же выходной слой) в q4_k/q5_k — быстрее")
     ap.add_argument("--old-gguf", default="auto",
                     help="прошлая модель для сравнения качества (auto — model.gguf из /kaggle/input, если подключён)")
     ap.add_argument("--final", default="auto", help="auto | q8_0 | q4_k_m")
-    ap.add_argument("--compare-limit", type=int, default=20)
-    ap.add_argument("--agree-min", type=float, default=0.85,
-                    help="auto: самый быстрый квант, чьи ответы совпадают с q8_0 не реже этого")
+    ap.add_argument("--compare-limit", type=int, default=0, help="бенч на N записях для каждого кванта (0 — нет)")
+    ap.add_argument("--sample", type=int, default=48, help="записей check.csv для сравнения квантов")
+    ap.add_argument("--agree-min", type=float, default=0.70,
+                    help="auto: ответы совпадают с q8_0 не реже этого…")
+    ap.add_argument("--chrf-drop", type=float, default=1.0,
+                    help="…и близость к эталону (chrF, отдельно для всех и для казахских) ниже q8_0 не больше чем на столько")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--gguf", default="", help="готовый GGUF: только полный бенч (без конвертации)")
     args = ap.parse_args()
@@ -92,7 +95,8 @@ def main() -> None:
     def start(gguf: str) -> subprocess.Popen:
         subprocess.run("pkill -f llama-server", shell=True)
         p = subprocess.Popen([server, "-m", gguf, "--host", "127.0.0.1", "--port", "8081",
-                              "-t", str(args.threads), "-c", "4096", "--log-disable"],
+                              "-t", str(args.threads), "-c", "4096", "--cache-ram", "0", "--ctx-checkpoints", "0",
+                              "--log-disable"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(120):
             try:
@@ -122,18 +126,37 @@ def main() -> None:
 
     # сжатие портит прежде всего казахские ответы: сравниваем каждый квант с q8_0 на одних и тех же записях,
     # поровну языков и предметов
-    sample = sorted(check_rows, key=lambda r: (r["language"], r["subject"]))[::3][:30]
-    speed, outs, agree = {}, {}, {}
+    # Совпадение слово в слово строгое: другой синоним уже «не совпал». Поэтому смотрим и близость
+    # к эталонному разбору (chrF) — это ближе к тому, что оценивает судья, — отдельно по казахскому.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from quality import chrf
+    from app.tutor import parse_answer, salvage_answer
+
+    def chrf_of(raw: str, r: dict) -> float:
+        a = parse_answer(raw) or salvage_answer(raw)
+        ref = " ".join([r["ref_diagnosis"], *r["ref_hints"].split(" | "), r["ref_check"]])
+        return chrf(a.text() if a else "", ref)
+
+    step = max(1, len(check_rows) // args.sample)
+    sample = sorted(check_rows, key=lambda r: (r["language"], r["subject"]))[::step][:args.sample]
+    speed, outs, agree, cf, cf_kk = {}, {}, {}, {}, {}
     for q in quants:
         srv = start(f"{args.out}/model-{q}.gguf")
         speed[q], outs[q] = tokens_per_s(sample)
         ref = outs.get("q8_0")
         agree[q] = sum(a == b for a, b in zip(outs[q], ref)) / len(ref) if ref else 1.0
-        log(f"===== {q}: {speed[q]:.1f} ток/с, совпадает с q8_0: {agree[q]:.0%} =====\n{bench(args.compare_limit)}")
-        shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT_{q}_limit{args.compare_limit}.md")
+        scores = [chrf_of(raw, r) for raw, r in zip(outs[q], sample)]
+        cf[q] = statistics.mean(scores)
+        cf_kk[q] = statistics.mean(s for s, r in zip(scores, sample) if r["language"] == "kk")
+        log(f"===== {q}: {speed[q]:.1f} ток/с, совпадает с q8_0: {agree[q]:.0%}, "
+            f"chrF {cf[q]:.1f} (kk {cf_kk[q]:.1f}) =====")
+        if args.compare_limit:
+            log(bench(args.compare_limit))
+            shutil.copy(REPO / "BENCH_REPORT.md", f"{args.out}/BENCH_REPORT_{q}_limit{args.compare_limit}.md")
         srv.terminate()
     log("скорость:", speed)
     log("совпадение с q8_0:", agree)
+    log("chrF:", {q: round(v, 1) for q, v in cf.items()}, "kk:", {q: round(v, 1) for q, v in cf_kk.items()})
     for q in quants:
         if q != "q8_0":
             diff = [i for i, (a, b) in enumerate(zip(outs[q], outs.get("q8_0", []))) if a != b][:3]
@@ -142,7 +165,9 @@ def main() -> None:
 
     final = args.final
     if final == "auto":
-        ok = [q for q in quants if agree.get(q, 0) >= args.agree_min]
+        base = "q8_0" if "q8_0" in cf else quants[0]
+        ok = [q for q in quants if agree.get(q, 0) >= args.agree_min
+              and cf[q] >= cf[base] - args.chrf_drop and cf_kk[q] >= cf_kk[base] - args.chrf_drop]
         final = max(ok, key=lambda q: speed[q]) if ok else "q8_0"
     shutil.copy(f"{args.out}/model-{final}.gguf", f"{args.out}/model.gguf")
     log("model.gguf =", final)
@@ -196,7 +221,8 @@ def bench_only(args, server: str) -> None:
     shutil.copy(args.gguf, f"{args.out}/model.gguf")
     env = dict(os.environ, TUTOR_BACKEND="llamacpp", FEWSHOT_K="0", LLAMA_URL="http://127.0.0.1:8081")
     p = subprocess.Popen([server, "-m", f"{args.out}/model.gguf", "--host", "127.0.0.1", "--port", "8081",
-                          "-t", str(args.threads), "-c", "4096", "--log-disable"],
+                          "-t", str(args.threads), "-c", "4096", "--cache-ram", "0", "--ctx-checkpoints", "0",
+                          "--log-disable"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(120):
         try:
