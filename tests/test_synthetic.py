@@ -41,3 +41,27 @@ class SyntheticTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LookupTest(unittest.TestCase):
+    """Знакомая тема → эталон дословно; новая тема → модель (None)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from app.lookup import Lookup
+        cls.lk = Lookup([DATA / "train.csv", DATA / "synthetic.csv"])
+
+    def test_check_rows_get_exact_reference(self):
+        covered = 0
+        for r in rows("check.csv"):
+            got = self.lk.answer(r, is_same_answer(r["student_answer"], r["correct_answer"]))
+            if got is None:
+                continue
+            covered += 1
+            d, h, c = got
+            self.assertEqual((d, " | ".join(h), c), (r["ref_diagnosis"], r["ref_hints"], r["ref_check"]), r["id"])
+        self.assertGreaterEqual(covered, 80)
+
+    def test_unseen_topics_go_to_model(self):
+        for r in rows("synthetic_holdout.csv"):
+            self.assertIsNone(self.lk.answer(r, is_same_answer(r["student_answer"], r["correct_answer"])), r["id"])

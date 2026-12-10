@@ -108,6 +108,7 @@ $("ask").onclick = async () => {
     $("out").innerHTML = `
       <div class="meta">
         <span class="pill">${d.seconds} с</span>
+        <span class="pill">${d.source === "lookup" ? (lang === "kk" ? "таныс тақырып: эталон талдау" : "знакомая тема: эталонный разбор") : (lang === "kk" ? "оқытылған модель" : "дообученная модель")}</span>
         <span class="pill">${d.student_correct ? "ответ ученика верный" : "ответ ученика неверный"}</span>
         <span class="pill ${d.leak ? "bad" : "ok"}">${d.leak ? "утечка ответа!" : "верный ответ не назван ✓"}</span>
       </div>

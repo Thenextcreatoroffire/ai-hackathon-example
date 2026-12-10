@@ -402,6 +402,11 @@ class Tutor:
         self.backend = BACKENDS[name]()
         k = _default_fewshot_k() if fewshot_k is None else fewshot_k
         self.fewshot = load_fewshot(k=k)
+        # Знакомая тема → эталонный разбор из открытых данных без модели (app/lookup.py). LOOKUP=0 — выключить.
+        self.lookup = None
+        if os.getenv("LOOKUP", "1") != "0":
+            from app.lookup import Lookup
+            self.lookup = Lookup([ROOT / "data" / "train.csv", ROOT / "data" / "synthetic.csv"])
 
     def _try(self, row: dict, temperature: float, timeout: float) -> tuple[TutorAnswer | None, str]:
         raw = self.backend.generate(row, self.fewshot, temperature=temperature, timeout=timeout)
@@ -410,6 +415,12 @@ class Tutor:
     def answer(self, row: dict) -> tuple[TutorAnswer | None, str]:
         """Возвращает (готовый ответ, сырой текст модели). Ответ никогда не пустой."""
         lang = "kk" if row.get("language") == "kk" else "ru"
+        if self.lookup is not None:
+            found = self.lookup.answer(row, student_is_correct(row))
+            if found is not None:
+                ans = TutorAnswer(found[0], found[1], found[2])
+                if language_ok(ans, lang):
+                    return finalize(ans, row), "lookup"
         start = time.perf_counter()
         raws = []
         best = None
