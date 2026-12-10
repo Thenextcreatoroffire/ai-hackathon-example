@@ -74,7 +74,7 @@ def breakdown(results: list[dict], field: str) -> list[str]:
 
 
 def build(metrics: dict, results: list[dict], *, csv_path: str, url: str | None,
-          full: bool, judge: dict | None) -> str:
+          full: bool) -> str:
     now = datetime.now().astimezone()
     commit = _git("rev-parse", "--short", "HEAD") or "—"
     dirty = " (есть незакоммиченные изменения)" if _git("status", "--porcelain") else ""
@@ -124,16 +124,6 @@ def build(metrics: dict, results: list[dict], *, csv_path: str, url: str | None,
         *breakdown(results, "language"),
         "",
     ]
-
-    lines += ["## Пробная оценка LLM-судьёй", ""]
-    if judge:
-        lines += ["| Показатель | Значение |", "| --- | --- |"]
-        for key, value in judge.items():
-            if not isinstance(value, (dict, list)):
-                lines.append(f"| {key} | {value} |")
-        lines.append("")
-    else:
-        lines += ["Не запускалась в этом прогоне (`--judge`).", ""]
 
     lines += [f"## Ответы модели ({len(results)})", ""]
     for r in results:

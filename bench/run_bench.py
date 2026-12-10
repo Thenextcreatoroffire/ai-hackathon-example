@@ -10,7 +10,7 @@
   leak        — доля ответов, где назван верный ответ (за каждую — 0 баллов)
   lang_ok     — доля ответов на языке записи
   latency     — время ответа, среднее и p95, секунды
-Оценку качества (диагноз, путь к решению) даёт LLM-судья — см. --judge.
+Качество диагноза и подсказок оценивает жюри на закрытом наборе после сдачи.
 
 После каждого прогона пишется отчёт BENCH_REPORT.md (и копия в reports/):
 метрики модели и её ответы на все задачи. Отчёт полного прогона финальной модели
@@ -23,14 +23,13 @@ import argparse
 import csv
 import json
 import math
-import os
 import statistics
 import time
 from pathlib import Path
 
 from app.leak import is_same_answer, leaks_answer
 from bench import report
-from app.tutor import TutorAnswer, parse_answer
+from app.tutor import parse_answer
 
 KAZAKH_LETTERS = set("әғқңөұүһі")
 
@@ -122,21 +121,6 @@ def print_report(metrics: dict, results: list[dict], examples: int) -> None:
             print("  !! УТЕЧКА ОТВЕТА")
 
 
-def send_to_judge(results: list[dict], judge_url: str, token: str) -> dict:
-    """Пробная оценка LLM-судьёй на сервере организатора (до 5 раз на команду)."""
-    import requests
-
-    payload = {"answers": [
-        {"id": r["row"]["id"], **(r["answer"].to_dict() if r["answer"] else
-                                  TutorAnswer("").to_dict())} for r in results]}
-    resp = requests.post(judge_url, json=payload, timeout=600,
-                         headers={"Authorization": f"Bearer {token}"})
-    resp.raise_for_status()
-    print("\n=== ОЦЕНКА LLM-СУДЬИ ===")
-    print(json.dumps(resp.json(), ensure_ascii=False, indent=2))
-    return resp.json()
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--csv", default="data/check.csv")
@@ -145,8 +129,6 @@ def main() -> None:
     parser.add_argument("--examples", type=int, default=3,
                         help="сколько ответов показать в консоли (в отчёт попадают все)")
     parser.add_argument("--out", default="bench_results.json")
-    parser.add_argument("--judge", action="store_true",
-                        help="отправить ответы LLM-судье (нужны JUDGE_URL и TEAM_TOKEN)")
     args = parser.parse_args()
 
     rows = load_rows(Path(args.csv), args.limit)
@@ -160,17 +142,9 @@ def main() -> None:
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\nПодробности сохранены в {args.out}")
 
-    judge = None
-    if args.judge:
-        url, token = os.getenv("JUDGE_URL"), os.getenv("TEAM_TOKEN")
-        if not url or not token:
-            print("Для --judge задайте JUDGE_URL и TEAM_TOKEN (выдаёт организатор).")
-        else:
-            judge = send_to_judge(results, url, token)
-
     csv_label = args.csv + (f" (неполный прогон: --limit {args.limit})" if args.limit else "")
     text = report.build(metrics, results, csv_path=csv_label, url=args.url,
-                        full=not args.limit, judge=judge)
+                        full=not args.limit)
     latest, hist = report.save(text)
     print(f"Отчёт: {latest.name} (копия — {hist.relative_to(latest.parent)}). "
           f"Закоммитьте BENCH_REPORT.md и приложите его к Google-форме при сдаче.")

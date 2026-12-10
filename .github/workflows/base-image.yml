@@ -38,6 +38,9 @@ jobs:
           python /tmp/llama-src/convert_hf_to_gguf.py /tmp/base-hf --outtype q8_0 --outfile base/model-base.gguf
           ls -lh base/model-base.gguf
 
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -53,6 +56,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: base
+          platforms: linux/amd64,linux/arm64
           push: true
           build-args: LLAMA_TAG=${{ env.LLAMA_TAG }}
           tags: |
@@ -60,8 +64,11 @@ jobs:
             ${{ steps.name.outputs.image }}:${{ env.LLAMA_TAG }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=AI Hackathon base image: llama.cpp ${{ env.LLAMA_TAG }} + Qwen3.5-0.8B (GGUF q8_0)
+            org.opencontainers.image.description=AI Hackathon base image (amd64 + arm64): llama.cpp ${{ env.LLAMA_TAG }} + Qwen3.5-0.8B (GGUF q8_0)
 
       - name: Smoke test
         run: |
-          docker run --rm ${{ steps.name.outputs.image }}:latest sh -c 'llama-server --version && ls -lh /opt/models/base.gguf'
+          for p in linux/amd64 linux/arm64; do
+            docker run --rm --platform "$p" ${{ steps.name.outputs.image }}:latest \
+              sh -c 'uname -m && llama-server --version && ls -lh /opt/models/base.gguf'
+          done

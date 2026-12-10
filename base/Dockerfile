@@ -5,14 +5,19 @@
 FROM ubuntu:24.04
 
 ARG LLAMA_TAG=b13075
+# Задаёт Docker при сборке: amd64 (x86-64) или arm64 (Apple Silicon, ARM-серверы)
+ARG TARGETARCH
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pip curl ca-certificates libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
-# Готовая CPU-сборка llama.cpp закреплённой версии — одна и та же у всех команд
-RUN mkdir -p /opt/llama \
- && curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-ubuntu-x64.tar.gz" \
+# Готовая CPU-сборка llama.cpp закреплённой версии — одна и та же у всех команд.
+# Образ мультиархитектурный: на x86-64 берётся сборка ubuntu-x64, на ARM — ubuntu-arm64.
+# Обе сами выбирают оптимизации под процессор (AVX2/AVX-512 или NEON/dotprod).
+RUN case "${TARGETARCH:-amd64}" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) echo "unsupported arch ${TARGETARCH}" >&2; exit 1 ;; esac \
+ && mkdir -p /opt/llama \
+ && curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-ubuntu-${arch}.tar.gz" \
     | tar xz -C /opt/llama \
  && server="$(find /opt/llama -type f -name llama-server | head -n1)" \
  && chmod +x "$(dirname "$server")"/* \
